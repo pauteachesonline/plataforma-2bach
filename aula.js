@@ -20,7 +20,7 @@ const norm = s => String(s || '').toLowerCase().replace(/[’‘`]/g, "'").repla
 // Todas las formas aceptadas de una solución: «a / b», «(that)»…
 const forms = a => {
   let out = [];
-  const whole = a.split(/ \/ (?=[A-Z][a-z']* [a-z])/);
+  const whole = a.split(/ \/ (?=[A-Z][a-z']* [a-z])|(?<=[.?!]) \/ (?=[A-Z])/);
   for (const w of whole) {
     const par = s => { const m = s.match(/\(([^)]*)\)/); return m ? [...par(s.replace(m[0], '')), ...par(s.replace(m[0], m[1]))] : [s]; };
     for (const p of par(w)) {
@@ -81,9 +81,9 @@ const HERO = `<svg viewBox="0 0 520 400" role="img" aria-label="Hoja de examen c
 <g transform="translate(262 178) rotate(38)"><path d="M0 0l26-15v30z" fill="#B9D93F"/><rect x="24" y="-20" width="34" height="40" rx="5" fill="#C6AECF"/><rect x="56" y="-28" width="190" height="56" rx="14" fill="#F6D3E1"/><path d="M56 6h190v8a14 14 0 0 1-14 14H70a14 14 0 0 1-14-14z" fill="#E3AFC6"/><rect x="96" y="-28" width="16" height="56" fill="#8A3B62"/></g></svg>`;
 function home() {
   const last = U(D.last) || UNIDADES[0], seen = !!D.last, C = D.curso || '2';
-  const li = us => us.map(u => { const x = prog(u), p = Math.round(x * 100); return `<a class="u" href="#${u.id}"><b>${u.nav ? 'N' + u.n : u.n}</b><strong>${esc(u.title)}</strong><small>${u.reading ? esc(cap(u.reading.title)) : u.goal}</small>${x == null ? '' : `<span class="pb" role="img" aria-label="${p} % hecho"><i style="width:${p}%"></i></span>`}</a>`; }).join('');
-  app.innerHTML = `<section class="hero band"><div class="in"><div class="tx"><h1>Inglés para Selectividad, 1º y 2º de Bachillerato</h1><p>Subraya el texto, contesta, corrige y abre la teoría cuando te atasques. Al terminar, descarga tu trabajo.</p><a class="btn" href="#${last.id}">${seen ? 'Seguir con' : 'Empezar por'} ${last.nav ? 'el reading de Navidad ' + last.n : last.g === '1' ? 'la unidad ' + last.n + ' de 1º' : last.g === 'p' ? '«' + esc(last.title) + '»' : 'la unidad ' + last.n}</a></div>${HERO}</div></section>
-  <div class="wrap"><h2 id="unidades">Elige tu cuaderno</h2><div class="chips">${[['2', '2º Bachillerato'], ['1', '1º Bachillerato'], ['p', 'Plus']].map(([k, n]) => `<button data-a="curso" data-k="${k}" aria-pressed="${C === k}"${C === k ? ' class="go"' : ''}>${n}</button>`).join('')}</div><div class="list">${li(UNIDADES.filter(u => u.g === C && !u.nav))}</div>${C === '2' ? `<h2>Readings de Navidad</h2><div class="list">${li(UNIDADES.filter(u => u.nav))}</div>` : ''}<h2 id="diapositivas">Diapositivas de gramática</h2><div class="chips">${TEMAS.map((t, i) => `<a class="btn" href="#tema-${i}">${i ? i + '. ' : ''}${esc(t.title)}</a>`).join('')}</div></div>`;
+  const li = us => us.map(u => { const x = prog(u), p = Math.round(x * 100); return `<a class="u" href="#${u.id}"><b>${u.n}</b><strong>${esc(u.title)}</strong><small>${u.reading ? esc(cap(u.reading.title)) : u.goal}</small>${x == null ? '' : `<span class="pb" role="img" aria-label="${p} % hecho"><i style="width:${p}%"></i></span>`}</a>`; }).join('');
+  app.innerHTML = `<section class="hero band"><div class="in"><div class="tx"><h1>Inglés para Selectividad, 1º y 2º de Bachillerato</h1><p>Subraya el texto, contesta, corrige y abre la teoría cuando te atasques. Al terminar, descarga tu trabajo.</p><a class="btn" href="#${last.id}">${seen ? 'Seguir con' : 'Empezar por'} ${last.g === '1' ? 'la unidad ' + last.n + ' de 1º' : 'pr'.includes(last.g) ? '«' + esc(last.title) + '»' : 'la unidad ' + last.n}</a></div>${HERO}</div></section>
+  <div class="wrap"><h2 id="unidades">Elige tu cuaderno</h2><div class="chips">${[['2', '2º Bachillerato'], ['1', '1º Bachillerato'], ['r', 'Repaso'], ['p', 'Plus']].map(([k, n]) => `<button data-a="curso" data-k="${k}" aria-pressed="${C === k}"${C === k ? ' class="go"' : ''}>${n}</button>`).join('')}</div>${C === 'r' ? '<p>Todas las estructuras del curso con el mismo formato: qué cambia, qué te dan y qué escribes. Después, frases por tema y mezcladas.</p>' : ''}<div class="list">${li(UNIDADES.filter(u => u.g === C))}</div><h2 id="diapositivas">Diapositivas de gramática</h2><div class="chips">${TEMAS.map((t, i) => `<a class="btn" href="#tema-${i}">${i ? i + '. ' : ''}${esc(t.title)}</a>`).join('')}</div></div>`;
 }
 const cap = s => s[0] + s.slice(1).toLowerCase().replace(/\b(iberian|mediterranean)\b/, m => m[0].toUpperCase() + m.slice(1)).replace(/([?:] )(\w)/g, (m, a, b) => a + b.toUpperCase());
 
@@ -100,7 +100,11 @@ function pane() {
   if (tab === 'reading') return readingPane(u, P);
   if (tab === 'use') return usePane(u, P);
   if (tab === 'writing') return writingPane(u, P);
-  if (tab === 'teoria' && u.tablas) { P.innerHTML = u.tablas.map(t => `<h2 style="margin-top:24px">${esc(t.t)}</h2><div class="rows">${t.rows.map(r => `<div class="row r${r.length}">${r.map(c => `<div>${c}</div>`).join('')}</div>`).join('')}</div>`).join(''); return; }
+  if (tab === 'teoria' && u.tablas) {
+    const ts = l => l.map(t => `<h2 style="margin-top:24px">${esc(t.t)}</h2><div class="rows">${t.rows.map(r => `<div class="row r${r.length}">${r.map(c => `<div>${c}</div>`).join('')}</div>`).join('')}</div>`).join('');
+    if (!u.tablas[0].n) { P.innerHTML = ts(u.tablas); return; }
+    const k = u.tablas[cur.gr] ? cur.gr : 0, g = u.tablas[k];      // Repaso: un botón por tema
+    P.innerHTML = `${u.tablas.length > 1 ? `<div class="chips">${u.tablas.map((x, i) => `<button data-a="gr" data-k="${i}" aria-pressed="${i === k}"${i === k ? ' class="go"' : ''}>${esc(x.n)}</button>`).join('')}</div>` : ''}${g.ley ? `<p class="ley"><b>Colores</b> ${g.ley}</p>` : ''}${ts(g.t)}<div class="act"><button class="go" data-a="prac" data-k="${g.set}">Practicar: ${esc(u.sets[g.set].name)}</button></div>`; return; }
   if (tab === 'teoria') P.innerHTML = `<h2>El patrón: original y rephrasing</h2><div class="rows">${u.ficha.map(r => `<div class="row">${r.map(c => `<div>${c}</div>`).join('')}</div>`).join('')}</div><div class="note"><b>Ojo.</b> ${u.ojo}</div><div class="act"><a class="btn go" href="#${u.id}-diapositivas">Ver las diapositivas</a><a class="btn" href="#${u.id}-use">Practicar</a></div>`;
   if (tab === 'diapositivas') { const t = cur.t && u.temas.includes(cur.t) ? cur.t : u.temas[0]; P.innerHTML = `<div class="chips">${u.temas.map(k => `<button data-a="tema" data-k="${k}" ${k === t ? 'class="go"' : ''}>${esc(TEMAS[k].title)}</button>`).join('')}</div>${deck(t)}`; }
 }
@@ -304,6 +308,8 @@ const ACT = {
   set: k => { st(cur.u.id).set = +k; save(); pane(); },
   wc: k => { st(cur.u.id).w.c = k; save(); $$('[data-a=wc]').forEach(b => b.setAttribute('aria-pressed', b.dataset.k === k)); },
   tema: k => { cur.t = +k; pane(); },
+  gr: k => { cur.gr = +k; pane(); },
+  prac: k => { st(cur.u.id).set = +k; save(); location.hash = cur.u.id + '-use'; },
   pdf: k => download(k),
   copy: async k => { try { await navigator.clipboard.writeText(plainDoc(build(cur.u, k))); toast('Copiado. Pégalo en un documento o en un mensaje.'); } catch (e) { toast('El navegador no ha permitido copiar.'); } }
 };
@@ -328,7 +334,7 @@ app.addEventListener('keydown', e => { if (e.key === 'Enter' && ['r', 'g'].inclu
 /* ---------- rutas ---------- */
 function route() {
   const h = location.hash.slice(1), m = h.match(/^([a-z]\d+)(?:-(\w+))?$/), t = h.match(/^tema-(\d+)$/), prev = cur; pick = null; undo = []; lastRange = null; $('#pill').hidden = true; ACT.y = {};
-  if (m && U(m[1])) { const u = U(m[1]), tab = TABS(u).some(x => x[0] === m[2]) ? m[2] : u.reading ? 'reading' : TABS(u)[u.all ? TABS(u).length - 1 : 0][0]; cur = { u, tab, hash: h }; view = 't'; unit(u, tab); if (prev?.u === u) { const y = $('.uh').offsetTop + $('.tabs').offsetTop - 60; scrollTo(0, prev.y != null && prev.hash === h ? prev.y : Math.min(scrollY, Math.max(0, y))); } else scrollTo(0, 0); document.title = `${label(u)} · Aula PAU Inglés`; }
+  if (m && U(m[1])) { const u = U(m[1]), tab = TABS(u).some(x => x[0] === m[2]) ? m[2] : u.reading ? 'reading' : TABS(u)[u.all && !u.tablas ? TABS(u).length - 1 : 0][0]; cur = { u, tab, hash: h }; view = 't'; unit(u, tab); if (prev?.u === u) { const y = $('.uh').offsetTop + $('.tabs').offsetTop - 60; scrollTo(0, prev.y != null && prev.hash === h ? prev.y : Math.min(scrollY, Math.max(0, y))); } else scrollTo(0, 0); document.title = `${label(u)} · Aula PAU Inglés`; }
   else if (t && TEMAS[t[1]]) { cur = { back: prev?.u && prev.tab === 'use' ? prev.hash : prev?.back }; temaPage(+t[1]); scrollTo(0, 0); }
   else { cur = null; home(); document.title = 'Aula PAU Inglés'; const s = h && document.getElementById(h); s && s !== app ? s.scrollIntoView() : scrollTo(0, 0); }
 }
