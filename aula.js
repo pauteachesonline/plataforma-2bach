@@ -1,0 +1,342 @@
+// Aula PAU: rutas, readings con subrayado, corrección, tarjetas de solución y teoría, y descarga en PDF
+{
+const $ = (s, e = document) => e.querySelector(s), $$ = (s, e = document) => [...e.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const app = $('#app'), KEY = 'aulapau1';
+let D = { nombre: '', u: {} };            // trabajo del alumno
+let open = {}, tool = 1, pick = null, undo = [], view = 't', lastRange = null, touch = false, down = null, cur = null;
+
+/* ---------- guardar ---------- */
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(D)); } catch (e) {} };
+const st = id => { const x = D.u[id] ??= {}; x.r ??= {}; x.hl ??= {}; x.ok ??= {}; x.g ??= {}; x.self ??= {}; x.w ??= {}; return x; };
+const toast = m => { const t = $('#toast'); t.textContent = m; clearTimeout(toast.t); toast.t = setTimeout(() => t.textContent = '', 3500); };
+
+/* ---------- datos ---------- */
+const U = id => UNIDADES.find(u => u.id === id);
+const label = u => u.lb || u.title, heading = u => u.lb && u.lb !== u.title && !u.title.startsWith(u.lb) && u.g !== 'p' ? `${u.lb}: ${u.title}` : u.title;
+const QN = ['A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7a', 'A7b', 'A8a', 'A8b'];
+const sent = (u, e) => u.reading.text[e[0]][e[1]];
+const norm = s => String(s || '').toLowerCase().replace(/[’‘`]/g, "'").replace(/\bcannot\b/g, "can not").replace(/\bcan't\b/g, 'can not').replace(/\bwon't\b/g, 'will not').replace(/n't\b/g, ' not').replace(/\bi'm\b/g, 'i am').replace(/'ve\b/g, ' have').replace(/'re\b/g, ' are').replace(/'ll\b/g, ' will').replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim();
+// Todas las formas aceptadas de una solución: «a / b», «(that)»…
+const forms = a => {
+  let out = [];
+  const whole = a.split(/ \/ (?=[A-Z][a-z']* [a-z])/);
+  for (const w of whole) {
+    const par = s => { const m = s.match(/\(([^)]*)\)/); return m ? [...par(s.replace(m[0], '')), ...par(s.replace(m[0], m[1]))] : [s]; };
+    for (const p of par(w)) {
+      const alt = s => {
+        const i = s.lastIndexOf(' / '); if (i < 0) return [s];
+        const L = s.slice(0, i).split(' '), R = s.slice(i + 3).split(' '), r = [];
+        for (let k = 1; k <= Math.min(6, R.length); k++) r.push([...L, ...R.slice(k)].join(' '));
+        for (let k = 1; k <= Math.min(6, L.length); k++) r.push([...L.slice(0, -k), ...R].join(' '));
+        return r.flatMap(alt);
+      };
+      out.push(...alt(p));
+    }
+  }
+  return new Set(out.map(norm));
+};
+const match = (v, a) => forms(a).has(norm(v));
+
+/* ---------- corrección ---------- */
+function gradeQ(u, i) {           // → {p: puntos, m: máximo, ok, msg}
+  const q = u.reading.q[i], a = st(u.id).r[i], m = q.k === 'mc' || q.k === 'tf' ? .5 : .25;
+  if (q.k === 'mc') { const ok = a === q.a; return { p: ok ? m : 0, m, ok, msg: ok ? 'Correcto.' : 'No es esa. Vuelve al texto o abre la solución.' }; }
+  if (q.k === 'tf') {
+    const v = a?.v === q.a, e = a?.e && q.e.some(x => x[0] === a.e[0] && x[1] === a.e[1]);
+    return { p: v && e ? m : 0, m, ok: v && e, msg: v && e ? 'Correcto, y la justificación también.' : v ? 'Has acertado, pero la frase elegida no lo demuestra. Sin buena justificación, en la PAU es un 0.' : e ? 'La frase es la buena, pero léela otra vez: la respuesta es la contraria.' : 'Ni la respuesta ni la frase. Prueba con la pista de la teoría.' };
+  }
+  const ok = norm(a) === norm(q.a), inn = !ok && norm(u.reading.text.flat().join(' ')).includes(norm(a));
+  return { p: ok ? m : 0, m, ok, msg: ok ? 'Correcto.' : inn ? 'Esa palabra está en el texto, pero no es la que piden.' : 'Tiene que ser una palabra que aparezca en el texto, escrita igual.' };
+}
+const doneQ = (u, i) => { const q = u.reading.q[i], a = st(u.id).r[i]; return q.k === 'mc' ? a != null : q.k === 'tf' ? a?.v != null && !!a.e : !!String(a || '').trim(); };
+const leftR = u => u.reading.q.filter((_, i) => !doneQ(u, i)).length;
+const gItems = u => { const o = []; if (!u.sets) return o; (u.fill || []).forEach((x, i) => o.push(['f' + i, x])); const k = u.sets.length > 1 ? st(u.id).set || 0 : 0; u.sets[k].items.forEach((x, i) => o.push([`s${k}-${i}`, x])); return o; };
+const leftG = u => gItems(u).filter(([k]) => !String(st(u.id).g[k] || '').trim()).length;
+const words = s => (String(s || '').match(/[A-Za-zÀ-ÿ0-9]+(?:['’\-][A-Za-zÀ-ÿ0-9]+)*/g) || []).length;
+const prog = u => {
+  let t = 0, l = 0; const s = st(u.id);
+  if (u.reading) { t += u.reading.q.length; l += leftR(u); }
+  if (u.all) u.sets.forEach((o, k) => o.items.forEach((_, i) => { t++; if (!String(s.g[`s${k}-${i}`] || '').trim()) l++; })); else if (u.sets) { t += gItems(u).length; l += leftG(u); }
+  if (u.writing) { t++; if (words(s.w.t) < 80) l++; }
+  return t ? (t - l) / t : null;
+};
+
+/* ---------- piezas ---------- */
+const tok = (id, s, hl) => s.split(' ').map((w, i, a) => { const k = id + '.' + i; return `<span data-w="${k}"${hl[k] ? ` class="c${hl[k]}"` : ''}>${esc(w)}${i < a.length - 1 ? ' ' : ''}</span>`; }).join('');
+const isOpen = k => !!open[k];
+const cardBtns = (k, chk) => `<div class="act">${chk ? `<button class="go" data-a="chk" data-k="${k}">Corregir</button>` : ''}<button data-a="card" data-k="${k}:sol" aria-expanded="${isOpen(k + ':sol')}">Solución</button><button data-a="card" data-k="${k}:teo" aria-expanded="${isOpen(k + ':teo')}">Teoría</button></div>`;
+const TEO = {
+  mc: '<p>Lee la pregunta antes que el texto. Localiza el párrafo y descarta las opciones que <b>dicen más</b> de lo que dice el texto.</p><p><b>Trampa:</b> opciones que repiten palabras del texto, pero con otro sentido.</p>',
+  tf: '<p>Busca la <b>idea</b>, no la palabra: el examen casi siempre usa sinónimos. Copia la <b>frase exacta y completa</b>, una sola.</p><p><b>Trampa:</b> cuidado con <i>always, never, all, only, most</i>. Sin justificación, 0 puntos.</p>',
+  a7: '<p>Fíjate en la <b>clase de palabra</b> que piden y busca una del mismo tipo. Comprueba si es <i>synonym</i> (igual) u <i>opposite</i> (contrario).</p><p><b>Trampa:</b> si das dos palabras, solo cuenta la primera.</p>',
+  a8: '<p>Busca el párrafo que trata de ese tema y prueba a <b>cambiar la palabra por la definición</b>: la frase debe tener sentido.</p><p><b>Trampa:</b> escribir un sinónimo que no está en el texto.</p>'
+};
+const temaCard = (x, u) => { const t = TEMAS[x.t]; return `<div class="tc"><h3>Teoría: ${esc(t.title)}</h3>${x.nota ? `<p>${x.nota}</p>` : ''}<p>${t.idea}</p>${t.f}<p><b>Ejemplo:</b> ${t.ex[0][0]} → ${t.ex[0][2]}</p><p><b>Trampa:</b> ${t.trap}</p><div class="act"><a class="btn" href="#tema-${x.t}">Ver diapositivas del tema</a></div></div>`; };
+
+/* ---------- portada ---------- */
+const HERO = `<svg viewBox="0 0 520 400" role="img" aria-label="Hoja de examen con una frase subrayada y un rotulador"><g transform="rotate(-5 250 250)"><rect x="66" y="52" width="360" height="430" rx="14" fill="#352B47"/><rect x="54" y="40" width="360" height="430" rx="14" fill="#FDFBFE"/><text x="84" y="88" font-family="Poppins,sans-serif" font-weight="800" font-size="21" fill="#493D5F">Comprehension</text>
+<g fill="#DCD2E3"><rect x="84" y="110" width="296" height="9" rx="4"/><rect x="84" y="132" width="270" height="9" rx="4"/><rect x="84" y="198" width="288" height="9" rx="4"/><rect x="84" y="220" width="180" height="9" rx="4"/></g><path d="M80 152h290v18H80zM80 174h166v16H80z" fill="#D7F75B"/><g fill="#6E5F90"><rect x="86" y="157" width="276" height="9" rx="4"/><rect x="86" y="178" width="152" height="9" rx="4"/></g>
+<text x="84" y="268" font-family="Poppins,sans-serif" font-weight="700" font-size="16" fill="#2D273C">A3. True or false?</text><rect x="84" y="284" width="138" height="44" rx="12" fill="#DCEEE1" stroke="#2F6343" stroke-width="3"/><rect x="236" y="284" width="138" height="44" rx="12" fill="#fff" stroke="#DCD2E3" stroke-width="3"/><g font-family="Poppins,sans-serif" font-weight="700" font-size="17" text-anchor="middle"><text x="153" y="312" fill="#2F6343">True</text><text x="305" y="312" fill="#6A627C">False</text></g><g fill="#DCD2E3"><rect x="84" y="348" width="280" height="9" rx="4"/><rect x="84" y="370" width="230" height="9" rx="4"/></g></g>
+<g transform="translate(262 178) rotate(38)"><path d="M0 0l26-15v30z" fill="#B9D93F"/><rect x="24" y="-20" width="34" height="40" rx="5" fill="#C6AECF"/><rect x="56" y="-28" width="190" height="56" rx="14" fill="#F6D3E1"/><path d="M56 6h190v8a14 14 0 0 1-14 14H70a14 14 0 0 1-14-14z" fill="#E3AFC6"/><rect x="96" y="-28" width="16" height="56" fill="#8A3B62"/></g></svg>`;
+function home() {
+  const last = U(D.last) || UNIDADES[0], seen = !!D.last, C = D.curso || '2';
+  const li = us => us.map(u => { const x = prog(u), p = Math.round(x * 100); return `<a class="u" href="#${u.id}"><b>${u.nav ? 'N' + u.n : u.n}</b><strong>${esc(u.title)}</strong><small>${u.reading ? esc(cap(u.reading.title)) : u.goal}</small>${x == null ? '' : `<span class="pb" role="img" aria-label="${p} % hecho"><i style="width:${p}%"></i></span>`}</a>`; }).join('');
+  app.innerHTML = `<section class="hero band"><div class="in"><div class="tx"><h1>Inglés para Selectividad, 1º y 2º de Bachillerato</h1><p>Subraya el texto, contesta, corrige y abre la teoría cuando te atasques. Al terminar, descarga tu trabajo.</p><a class="btn" href="#${last.id}">${seen ? 'Seguir con' : 'Empezar por'} ${last.nav ? 'el reading de Navidad ' + last.n : last.g === '1' ? 'la unidad ' + last.n + ' de 1º' : last.g === 'p' ? '«' + esc(last.title) + '»' : 'la unidad ' + last.n}</a></div>${HERO}</div></section>
+  <div class="wrap"><h2 id="unidades">Elige tu cuaderno</h2><div class="chips">${[['2', '2º Bachillerato'], ['1', '1º Bachillerato'], ['p', 'Plus']].map(([k, n]) => `<button data-a="curso" data-k="${k}" aria-pressed="${C === k}"${C === k ? ' class="go"' : ''}>${n}</button>`).join('')}</div><div class="list">${li(UNIDADES.filter(u => u.g === C && !u.nav))}</div>${C === '2' ? `<h2>Readings de Navidad</h2><div class="list">${li(UNIDADES.filter(u => u.nav))}</div>` : ''}<h2 id="diapositivas">Diapositivas de gramática</h2><div class="chips">${TEMAS.map((t, i) => `<a class="btn" href="#tema-${i}">${i ? i + '. ' : ''}${esc(t.title)}</a>`).join('')}</div></div>`;
+}
+const cap = s => s[0] + s.slice(1).toLowerCase().replace(/\b(iberian|mediterranean)\b/, m => m[0].toUpperCase() + m.slice(1)).replace(/([?:] )(\w)/g, (m, a, b) => a + b.toUpperCase());
+
+/* ---------- unidad ---------- */
+const TABS = u => [[u.ficha || u.tablas, 'teoria', 'Teoría'], [u.temas, 'diapositivas', 'Diapositivas'], [u.reading, 'reading', 'Reading'], [u.sets, 'use', 'Use of English'], [u.writing, 'writing', 'Writing']].filter(x => x[0]).map(x => x.slice(1));
+function unit(u, tab, sub) {
+  const G = UNIDADES.filter(x => x.g === u.g), i = G.indexOf(u), a = G[i - 1], b = G[i + 1];
+  D.last = u.id; save();
+  app.innerHTML = `<section class="uh band"><div class="nav"><span>${a ? `<a href="#${a.id}-${tab}">${label(a)}</a>` : ''}</span><span>${b ? `<a href="#${b.id}-${tab}">${label(b)}</a>` : ''}</span></div><h1>${esc(heading(u))}</h1>${u.goal ? `<p>${u.goal}</p>` : ''}<nav class="tabs" aria-label="Partes de la unidad">${TABS(u).map(([k, n]) => `<a href="#${u.id}-${k}"${k === tab ? ' aria-current="page"' : ''}>${n}</a>`).join('')}</nav></section><div class="wrap" id="pane"></div>`;
+  pane();
+}
+function pane() {
+  const { u, tab } = cur, P = $('#pane'); app.dataset.tab = tab;
+  if (tab === 'reading') return readingPane(u, P);
+  if (tab === 'use') return usePane(u, P);
+  if (tab === 'writing') return writingPane(u, P);
+  if (tab === 'teoria' && u.tablas) { P.innerHTML = u.tablas.map(t => `<h2 style="margin-top:24px">${esc(t.t)}</h2><div class="rows">${t.rows.map(r => `<div class="row r${r.length}">${r.map(c => `<div>${c}</div>`).join('')}</div>`).join('')}</div>`).join(''); return; }
+  if (tab === 'teoria') P.innerHTML = `<h2>El patrón: original y rephrasing</h2><div class="rows">${u.ficha.map(r => `<div class="row">${r.map(c => `<div>${c}</div>`).join('')}</div>`).join('')}</div><div class="note"><b>Ojo.</b> ${u.ojo}</div><div class="act"><a class="btn go" href="#${u.id}-diapositivas">Ver las diapositivas</a><a class="btn" href="#${u.id}-use">Practicar</a></div>`;
+  if (tab === 'diapositivas') { const t = cur.t && u.temas.includes(cur.t) ? cur.t : u.temas[0]; P.innerHTML = `<div class="chips">${u.temas.map(k => `<button data-a="tema" data-k="${k}" ${k === t ? 'class="go"' : ''}>${esc(TEMAS[k].title)}</button>`).join('')}</div>${deck(t)}`; }
+}
+const deck = t => `<iframe class="deck" title="Diapositivas: ${esc(TEMAS[t].title)}" src="diapositivas.html#tema-${t}" allow="fullscreen" allowfullscreen></iframe><p style="margin-top:12px;color:var(--grey)">Toca la diapositiva o pulsa «Siguiente» para avanzar. En el móvil, gíralo y usa la pantalla completa.</p>`;
+function temaPage(t) {
+  const us = UNIDADES.filter(u => u.temas?.includes(t));
+  app.innerHTML = `<div class="wrap"><h1 style="margin-bottom:18px">${t ? `Tema ${t}: ` : ''}${esc(TEMAS[t].title)}</h1>${deck(t)}<div class="act">${t > 0 ? `<a class="btn" href="#tema-${t - 1}">Tema anterior</a>` : ''}${t < 22 ? `<a class="btn" href="#tema-${t + 1}">Tema siguiente</a>` : ''}${cur.back ? `<a class="btn go" href="#${cur.back}">Volver al ejercicio</a>` : us.map(u => `<a class="btn go" href="#${u.id}-use">Practicar: ${esc(label(u))}</a>`).join('')}</div></div>`;
+}
+
+/* ---------- reading ---------- */
+function artHTML(u) {
+  const s = st(u.id), ev = {};
+  u.reading.q.forEach((q, i) => { const e = q.k === 'tf' && s.r[i]?.e; if (e) (ev[e.join()] ??= []).push(QN[i]); });
+  const see = new Set(u.reading.q.flatMap((q, i) => isOpen(`${u.id}:q${i}:sol`) ? [q.e[0].join()] : []));
+  return `<h2>${tok('h', u.reading.title, s.hl)}</h2>` + u.reading.text.map((p, i) => '<p>' + p.map((x, j) => { const k = i + ',' + j; return `<span class="sn${ev[k] ? ' ev' : ''}${see.has(k) ? ' see' : ''}" data-s="${k}"${pick != null ? ' tabindex="0" role="button"' : ''}>${ev[k] ? `<span class="tag">${ev[k].join(' ')}</span>` : ''}${tok(`t${i}-${j}`, x, s.hl)}</span> `; }).join('') + '</p>').join('');
+}
+function qHTML(u, i) {
+  const q = u.reading.q[i], s = st(u.id), a = s.r[i], k = `${u.id}:q${i}`, ok = s.ok['q' + i], g = ok && gradeQ(u, i), T = (id, t) => tok(`q${i}${id}`, t, s.hl);
+  let h = '';
+  if (q.k === 'mc') h = `<div class="st"><b>${QN[i]}</b>${T('s', q.q)}</div><div class="op">${q.o.map((o, j) => `<button data-a="mc" data-k="${i}" data-v="${j}" aria-pressed="${a === j}" class="${ok && a === j ? (g.ok ? 'good' : 'bad') : ''}">${'abcd'[j]}) ${esc(o)}</button>`).join('')}</div>`;
+  if (q.k === 'tf') h = `<div class="st"><b>${QN[i]}</b>${T('s', q.q)}</div><div class="op two">${[true, false].map(v => `<button data-a="tf" data-k="${i}" data-v="${+v}" aria-pressed="${a?.v === v}" class="${ok && a?.v === v ? (v === q.a ? 'good' : 'bad') : ''}">${v ? 'True' : 'False'}</button>`).join('')}</div><div class="evi">${a?.e ? `<q>${esc(sent(u, a.e))}</q>` : ''}<button data-a="pick" data-k="${i}">${a?.e ? 'Cambiar la frase' : 'Elegir en el texto la frase que lo justifica'}</button></div>`;
+  if (q.k === 'a7' || q.k === 'a8') h = `<div class="st"><b>${QN[i]}</b>${q.k === 'a7' ? `Find in the text ${q.t === 'synonym' ? 'a synonym' : 'an opposite'} for ` : 'Find a word or phrase in the text that means '}“${T('s', q.q)}”${q.c ? ` (${esc(q.c)})` : ''}</div><input type="text" id="a${i}" data-i="r" data-k="${i}" value="${esc(a)}" aria-label="Respuesta ${QN[i]}" autocomplete="off" autocapitalize="off" spellcheck="false">`;
+  if (g) h += `<div class="res ${g.ok ? 'ok' : 'no'}">${esc(g.msg)}</div>`;
+  h += cardBtns(k, true);
+  if (isOpen(k + ':sol')) h += `<div class="tc"><h3>Solución</h3><p class="ans">${q.k === 'mc' ? 'abcd'[q.a] + ') ' + esc(q.o[q.a]) : q.k === 'tf' ? (q.a ? 'True' : 'False') : esc(q.a)}</p>${q.es ? `<p>En español: ${esc(q.es)}.</p>` : `<p>${q.why}</p>`}<p><b>En el texto:</b> “${esc(sent(u, q.e[0]))}”</p><div class="act"><button data-a="see" data-k="${i}">Verlo en el texto</button></div></div>`;
+  if (isOpen(k + ':teo')) h += `<div class="tc"><h3>Teoría: ${{ mc: 'multiple choice', tf: 'true / false', a7: 'synonym / opposite', a8: 'definition' }[q.k]}</h3>${TEO[q.k]}<p><b>Pista:</b> busca en el párrafo ${q.e[0][0] + 1}.</p></div>`;
+  return h;
+}
+function sumHTML(u) {
+  const s = st(u.id), n = u.reading.q.length, c = u.reading.q.filter((_, i) => s.ok['q' + i]).length, l = leftR(u), p = u.reading.q.reduce((t, _, i) => t + (s.ok['q' + i] ? gradeQ(u, i).p : 0), 0);
+  return `${c === n ? `<div class="big">${num(p)} de 4 puntos</div>` : ''}<p>${l ? `Te ${l === 1 ? 'falta 1 respuesta' : `faltan ${l} respuestas`} para terminar. En true / false cuenta también la frase.` : c < n ? 'Has contestado todo. Corrige o descárgalo tal como está.' : 'Corregido. Repasa los fallos y descarga tu trabajo.'}</p>${dlHTML(l, 'reading', c < n ? '<button data-a="all">Corregir todo</button>' : '')}`;
+}
+const num = x => String(Math.round(x * 100) / 100).replace('.', ',');
+const dlHTML = (l, w, extra) => `<label for="nom">Tu nombre</label><input type="text" id="nom" data-i="nombre" value="${esc(D.nombre)}" autocomplete="name" placeholder="Aparecerá en el PDF"><div class="act">${extra}<button class="dl" data-a="pdf" data-k="${w}" ${l ? 'disabled' : ''}>Descargar PDF</button><button data-a="copy" data-k="${w}" ${l ? 'disabled' : ''}>Copiar mi trabajo</button></div>`;
+function readingPane(u, P) {
+  const s = st(u.id);
+  P.innerHTML = `<div class="rd" data-v="${view}"><div class="seg"><button data-a="view" data-k="t" aria-pressed="${view === 't'}">Texto</button><button data-a="view" data-k="q" aria-pressed="${view === 'q'}">Preguntas</button></div>
+  <section class="txt" aria-label="Texto"><div id="tb"></div><div class="art" lang="en"></div></section>
+  <section class="qs" lang="en">${u.reading.q.map((_, i) => `<article class="q" id="q${i}"></article>`).join('')}<article class="q" lang="es"><h3 style="margin-bottom:8px">Mis notas</h3><textarea id="notas" data-i="notas" rows="4" aria-label="Mis notas" placeholder="Vocabulario nuevo, dudas para clase…">${esc(s.notas)}</textarea></article><div class="sum" id="sum" lang="es"></div></section></div>`;
+  u.reading.q.forEach((_, i) => $('#q' + i).innerHTML = qHTML(u, i)); art(); sum();
+}
+function art() {
+  const { u } = cur; if (cur.tab !== 'reading') return;
+  const A = $('.art'); A.innerHTML = artHTML(u); A.classList.toggle('pick', pick != null); A.classList.toggle('mk', pick == null && tool > 0);
+  $('#tb').innerHTML = pick != null ? `<div class="pickbar"><span>Toca la frase que justifica ${QN[pick]}</span><button data-a="nopick">Cancelar</button></div>` : `<div class="tool" role="toolbar" aria-label="Rotuladores">${[['Amarillo', 1], ['Rosa', 2], ['Verde', 3]].map(([n, c]) => `<button data-a="tool" data-k="${c}" aria-pressed="${tool === c}"><i class="c${c}"></i>${n}</button>`).join('')}<button data-a="tool" data-k="0" aria-pressed="${tool === 0}">Borrador</button><button data-a="undo" ${undo.length ? '' : 'disabled'}>Deshacer</button><button data-a="clear">Quitar todo</button></div>`;
+}
+const sum = () => { const e = $('#sum'); if (e) e.innerHTML = cur.tab === 'reading' ? sumHTML(cur.u) : useSum(cur.u); };
+const redraw = i => { $('#q' + i).innerHTML = qHTML(cur.u, i); sum(); };
+
+/* ---------- subrayar ---------- */
+function paintWords(els, c) {
+  if (!els.length) return; const hl = st(cur.u.id).hl; undo.push({ ...hl }); if (undo.length > 60) undo.shift();
+  els.forEach(e => { const k = e.dataset.w; if (c) hl[k] = c; else delete hl[k]; e.className = c ? 'c' + c : ''; });
+  save(); const b = $('[data-a=undo]'); if (b) b.disabled = false;
+}
+function inRange(r) {
+  return $$('#pane [data-w]').filter(e => { const b = document.createRange(); b.selectNodeContents(e.firstChild); return r.compareBoundaryPoints(Range.START_TO_END, b) > 0 && r.compareBoundaryPoints(Range.END_TO_START, b) < 0; });
+}
+function markSel() {
+  const g = getSelection(), r = g.rangeCount && !g.isCollapsed ? g.getRangeAt(0) : lastRange; if (!r) return false;
+  const els = inRange(r); g.removeAllRanges(); lastRange = null; $('#pill').hidden = true; paintWords(els, tool); return els.length > 0;
+}
+document.addEventListener('pointerdown', e => { touch = e.pointerType !== 'mouse'; down = [e.clientX, e.clientY]; });
+document.addEventListener('pointerup', e => {
+  if (cur?.tab !== 'reading' || pick != null || touch || e.target.closest?.('textarea,input,#pill')) return;
+  if (Math.hypot(e.clientX - down?.[0], e.clientY - down?.[1]) > 4) setTimeout(() => { const g = getSelection(); if (g.rangeCount && !g.isCollapsed) markSel(); }, 0);
+});
+document.addEventListener('selectionchange', () => {
+  if (!touch || cur?.tab !== 'reading' || pick != null) return;
+  const g = getSelection(); if (g.rangeCount && !g.isCollapsed && $('#pane')?.contains(g.anchorNode) && !document.activeElement?.matches('textarea,input')) { lastRange = g.getRangeAt(0).cloneRange(); $('#pill').hidden = false; $('#pillb').textContent = tool ? 'Subrayar selección' : 'Borrar subrayado'; }
+  else setTimeout(() => { if (getSelection().isCollapsed) { $('#pill').hidden = true; } }, 400);
+});
+$('#pillb').addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); if (lastRange) markSel(); });
+$('#pillb').addEventListener('click', () => { if (lastRange) markSel(); });
+
+/* ---------- use of english ---------- */
+function gHTML(u, k, x, n) {
+  const s = st(u.id), v = s.g[k], id = `${u.id}:${k}`, ok = s.ok[k], fill = k[0] === 'f', hit = ok && match(v, x.a), se = s.self[k];
+  let h = `<div class="st" lang="en"><b>${n}</b>${esc(x.s).replace(/___/g, '<span class="gap"></span>')}${x.p ? ` <span class="pt">${esc(x.p)}</span>` : ''}</div><input type="text" id="g-${k}" data-i="g" data-k="${k}" value="${esc(v)}" lang="en" aria-label="Respuesta ${n}" autocomplete="off" spellcheck="false" placeholder="${fill ? '' : 'Escribe la frase completa'}">`;
+  if (ok) h += hit ? '<div class="res ok">Correcto.</div>' : fill ? '<div class="res no">No coincide. Revisa la forma o abre la teoría.</div>' : `<div class="res ${se != null ? 'mid' : 'no'}">No coincide con la solución. Abre la solución, compara y puntúate: puede haber otra respuesta válida.<div class="act">${[[.5, 'Está bien'], [.25, 'Un error'], [0, 'Dos o más']].map(([p, t]) => `<button data-a="self" data-k="${k}" data-v="${p}" aria-pressed="${se === p}" class="${se === p ? 'go' : ''}">${t}</button>`).join('')}</div></div>`;
+  h += cardBtns(id, true);
+  if (isOpen(id + ':sol')) h += `<div class="tc"><h3>Solución</h3><p class="ans" lang="en">${esc(x.a)}</p></div>`;
+  if (isOpen(id + ':teo')) h += temaCard(x, u);
+  return h;
+}
+function usePane(u, P) {
+  const s = st(u.id), it = gItems(u), F = it.filter(x => x[0][0] === 'f'), R = it.filter(x => x[0][0] !== 'f'), art = ([k]) => `<article class="q" id="g_${k}"></article>`;
+  P.innerHTML = `${F.length ? `<h2 style="margin-bottom:14px">Fill in the gaps</h2>${F.map(art).join('')}` : ''}<h2 style="margin:${F.length ? 28 : 0}px 0 10px">Rephrasing</h2><p>Escribe la frase completa. Empieza como te indican o usa la palabra entre paréntesis sin cambiarla.</p>${u.sets.length > 1 ? `<div class="chips">${u.sets.map((o, i) => `<button data-a="set" data-k="${i}" ${(s.set || 0) === i ? 'class="go"' : ''}>${o.name}</button>`).join('')}</div>` : ''}${R.map(art).join('')}<div class="sum" id="sum"></div>`;
+  it.forEach(([k, x]) => $('#g_' + k).innerHTML = gHTML(u, k, x, gn(k))); sum();
+}
+const gn = k => k[0] === 'f' ? +k.slice(1) + 1 : 'B' + (+k.split('-')[1] + 1);
+function useSum(u) {
+  const s = st(u.id), it = gItems(u), l = leftG(u), c = it.every(([k]) => s.ok[k]), R = it.filter(x => x[0][0] !== 'f'), pend = R.some(([k, x]) => !match(s.g[k], x.a) && s.self[k] == null);
+  const p = R.reduce((t, [k, x]) => t + (match(s.g[k], x.a) ? .5 : s.self[k] || 0), 0);
+  return `${c && !pend ? `<div class="big">Rephrasing: ${num(p)} de ${num(R.length * .5)} puntos</div>` : ''}<p>${l ? `Te ${l === 1 ? 'falta 1 frase' : `faltan ${l} frases`} para terminar.` : !c ? 'Has contestado todo. Corrige o descárgalo tal como está.' : pend ? 'Puntúa las frases que no coinciden para ver tu nota.' : 'Corregido. Ya puedes descargar tu trabajo.'}</p>${dlHTML(l, 'use', c ? '' : '<button data-a="all">Corregir todo</button>')}`;
+}
+
+/* ---------- writing ---------- */
+const pen = n => n < 80 ? 2 : n < 100 ? 1.25 : n < 120 ? .75 : n < 140 || n > 180 ? .25 : 0;
+const CHECK = ['He escrito entre 140 y 180 palabras y he apuntado el número.', 'Todo responde al tema elegido.', 'Hay introducción, desarrollo y conclusión, con conectores.', 'He usado al menos tres estructuras complejas (condicional, pasiva, relativo, wish…).', 'He revisado la -s de tercera persona, los tiempos y la ortografía.'];
+function writingPane(u, P) {
+  const w = u.writing, s = st(u.id).w, k = u.id + ':w', t = s.c || w.pf;
+  P.innerHTML = `<div class="wr"><div><h2 style="margin-bottom:14px">Elige un tema</h2><div class="op">${['c1', 'c2'].map(c => `<button data-a="wc" data-k="${c.toUpperCase()}" aria-pressed="${t === c.toUpperCase()}" lang="en">${c.toUpperCase()}. ${esc(w[c])}</button>`).join('')}</div><textarea id="wt" data-i="w" rows="16" lang="en" aria-label="Tu redacción" placeholder="Write between 140 and 180 words…">${esc(s.t)}</textarea><div class="cnt" id="cnt"></div><div class="sum" id="wsum"></div></div>
+  <div>${cardW(k, 'plan', 'Plan de ayuda', (w.plan.length ? `<p>Para el tema ${w.pf}.</p>` + w.plan.map(r => `<p><b>${r[0]}</b><br>${r[1]}<br>${r[2]}</p>`).join('') : '<p><b>1.</b> Introducción: presenta el tema y tu postura.</p><p><b>2.</b> Primera idea con un ejemplo.</p><p><b>3.</b> Segunda idea o la opinión contraria.</p><p><b>4.</b> Conclusión con una estructura compleja.</p>') + (w.tip ? `<p><b>Consejo:</b> ${w.tip}</p>` : ''))}${cardW(k, 'rub', 'Cómo se puntúa', '<p>Contenido 0,5 · Organización 0,75 · Gramática 0,75 · Léxico 0,75 · Ortografía 0,25.</p><p>Extensión: más de 180 o entre 120 y 139 palabras, −0,25. Entre 100 y 119, −0,75. Entre 80 y 99, −1,25. Menos de 80, −2.</p>')}${!w.model.length ? '' : cardW(k, 'mod', `Modelo de nota alta (${w.pf})`, `<p>Míralo cuando hayas escrito el tuyo.</p><div lang="en">${w.model.map(x => `<p>${esc(x).replace(/\n/g, '<br>')}</p>`).join('')}</div>`)}<article class="q chk"><h3>Antes de entregar</h3>${CHECK.map((c, i) => `<label><input type="checkbox" id="c${i}" data-i="wk" data-k="${i}" ${s.k?.[i] ? 'checked' : ''}>${c}</label>`).join('')}</article></div></div>`;
+  wcount();
+}
+const cardW = (k, id, t, h) => `<article class="q"><div class="act" style="margin:0"><button data-a="card" data-k="${k}:${id}" aria-expanded="${isOpen(`${k}:${id}`)}">${t}</button></div>${isOpen(`${k}:${id}`) ? `<div class="tc">${h}</div>` : ''}</article>`;
+function wcount() {
+  const n = words($('#wt').value), p = pen(n); $('#cnt').textContent = `${n} palabras. ${!n ? 'Objetivo: 140-180.' : p ? `Con esta extensión pierdes ${num(p)} puntos.` : 'Extensión correcta.'}`;
+  const l = n < 80, d = $('#wsum [data-a=pdf]');
+  if (!d || d.disabled !== l) $('#wsum').innerHTML = `<p>${l ? 'Podrás descargarla cuando tengas al menos 80 palabras.' : 'Descárgala para entregarla.'}</p>${dlHTML(l, 'writing', '')}`;
+}
+
+/* ---------- descargar ---------- */
+// Documento: lista de bloques {t:texto o [[palabra,color]], b:negrita, s:tamaño, g:espacio, i:sangría, c:color}
+function build(u, what) {
+  const s = st(u.id), B = [], add = (t, o = {}) => B.push({ t, ...o }), hl = (id, t) => t.split(' ').map((w, i) => [w, s.hl[id + '.' + i] || 0]);
+  add(heading(u), { b: 1, s: 17, c: '#493D5F' });
+  add(`${D.nombre || 'Sin nombre'} · ${new Date().toLocaleDateString('es-ES')} · ${{ reading: 'Reading', use: 'Use of English', writing: 'Writing' }[what]}`, { s: 10, c: '#6A627C', g: 8 });
+  const R = (ok, m) => add(m, { b: 1, i: 14, c: ok ? '#2F6343' : '#8A3B62' });
+  if (what === 'reading') {
+    const n = u.reading.q.length, all = u.reading.q.every((_, i) => s.ok['q' + i]);
+    if (all) add(`Nota: ${num(u.reading.q.reduce((t, _, i) => t + gradeQ(u, i).p, 0))} de 4 puntos`, { b: 1, s: 13, g: 6 });
+    add(hl('h', u.reading.title), { b: 1, s: 13, g: 4 });
+    u.reading.text.forEach((p, i) => add(p.flatMap((x, j) => hl(`t${i}-${j}`, x)), { g: 6 }));
+    u.reading.q.forEach((q, i) => {
+      const a = s.r[i], pre = q.k === 'a7' ? (q.t === 'synonym' ? 'Synonym of' : 'Opposite of') : q.k === 'a8' ? 'Word that means' : '';
+      add([[QN[i] + '.', 0], ...(pre ? pre.split(' ').map(w => [w, 0]) : []), ...hl(`q${i}s`, q.q), ...(q.c ? [[`(${q.c})`, 0]] : [])], { b: 1, g: 2, k: 1 });
+      if (q.k === 'mc') add(`${'abcd'[a]}) ${q.o[a]}`, { i: 14 }); else if (q.k === 'tf') { add(a.v ? 'True' : 'False', { i: 14 }); add(`“${sent(u, a.e)}”`, { i: 14 }); } else add(String(a), { i: 14 });
+      if (s.ok['q' + i]) { const g = gradeQ(u, i); R(g.ok, g.ok ? `Correcto (${num(g.p)})` : `Solución: ${q.k === 'mc' ? 'abcd'[q.a] + ') ' + q.o[q.a] : q.k === 'tf' ? `${q.a ? 'True' : 'False'}. “${sent(u, q.e[0])}”` : q.a}`); }
+      B[B.length - 1].g = 7;
+    });
+    if (s.notas?.trim()) { add('Mis notas', { b: 1, s: 13, g: 3 }); s.notas.split('\n').forEach(l => add(l || ' ')); }
+  }
+  if (what === 'use') gItems(u).forEach(([k, x], i, L) => {
+    if (k === 'f0') add('Fill in the gaps', { b: 1, s: 13, g: 4 }); if (k[0] === 's' && (!i || L[i - 1][0][0] === 'f')) add('Rephrasing' + (u.sets.length > 1 ? ' · ' + u.sets[s.set || 0].name : ''), { b: 1, s: 13, g: 4 });
+    add(`${gn(k)}. ${x.s} ${x.p || ''}`, { b: 1, g: 2, k: 1 }); add(s.g[k], { i: 14 });
+    if (s.ok[k]) { const m = match(s.g[k], x.a); R(m || s.self[k] === .5, m ? 'Correcto' : `Solución: ${x.a}${s.self[k] != null ? ` (autoevaluación: ${num(s.self[k])})` : ''}`); }
+    B[B.length - 1].g = 7;
+  });
+  if (what === 'writing') { const c = (s.w.c || u.writing.pf); add(`${c}. ${u.writing[c.toLowerCase()]}`, { b: 1, s: 13, g: 6 }); s.w.t.split('\n').forEach(l => add(l || ' ', { g: 4 })); add(`${words(s.w.t)} words`, { b: 1, c: '#6A627C' }); }
+  return B;
+}
+const plainDoc = B => B.map(b => typeof b.t === 'string' ? b.t : b.t.map(w => w[0]).join(' ')).join('\n');
+function pdf(B) {
+  const d = new jspdf.jsPDF({ unit: 'pt', format: 'a4' }), L = 48, W = 595 - 96, BOT = 790, C = { 1: '#FFEE8C', 2: '#FFC9DF', 3: '#C5EFCF' }; let y = 56;
+  const clean = s => String(s).replace(/[→⇄]/g, '->').replace(/[^\x20-\x7E\u00A0-\u00FF–—‘’“”•…€]/g, '');
+  for (const b of B) {
+    const size = b.s || 11, lh = size * 1.5, x0 = L + (b.i || 0), max = L + W; d.setFont('helvetica', b.b ? 'bold' : 'normal'); d.setFontSize(size);
+    const ws = (typeof b.t === 'string' ? b.t.split(/\s+/).map(w => [w, 0]) : b.t).map(([w, c]) => [clean(w), c]), sp = d.getTextWidth(' '), lines = [[]]; let x = x0;
+    for (let [w, c] of ws) {
+      let ww = d.getTextWidth(w); while (ww > max - x0) { let k = w.length; while (d.getTextWidth(w.slice(0, k)) > max - x0) k--; lines.push([[w.slice(0, k), c, x0, d.getTextWidth(w.slice(0, k))]], []); w = w.slice(k); ww = d.getTextWidth(w); x = x0; }
+      if (x + ww > max && x > x0) { lines.push([]); x = x0; } lines[lines.length - 1].push([w, c, x, ww]); x += ww + sp;
+    }
+    if (b.k && y + lh * (lines.length + 1) > BOT) { d.addPage(); y = 56; }
+    for (const l of lines) {
+      if (!l.length) continue; if (y > BOT) { d.addPage(); y = 56; }
+      l.forEach(([w, c, wx, ww], i) => { if (c) { d.setFillColor(C[c]); d.rect(wx - 1, y - size * .86, ww + (l[i + 1]?.[1] === c ? sp : 0) + 2, size * 1.2, 'F'); } });
+      d.setTextColor(b.c || '#2D273C'); l.forEach(([w, , wx]) => w && d.text(w, wx, y)); y += lh;
+    }
+    y += b.g || 0;
+  }
+  const n = d.getNumberOfPages(); for (let i = 1; i <= n; i++) { d.setPage(i); d.setFont('helvetica', 'normal'); d.setFontSize(9); d.setTextColor('#6A627C'); d.text(`Aula PAU · Inglés · ${i} / ${n}`, L, 822); }
+  return d.output('blob');
+}
+const dlP = window.claude?.use ? window.claude.use('downloads').catch(() => null) : null; let dl; dlP?.then(x => { dl = x; if (!x) document.body.classList.add('nodl'); });
+async function download(what) {
+  const { u } = cur, f = `${label(u)} - ${{ reading: 'Reading', use: 'Use of English', writing: 'Writing' }[what]}${D.nombre ? ' - ' + D.nombre.replace(/[^\p{L}\p{N} ]/gu, '') : ''}.pdf`;
+  if (!window.jspdf) return toast('No se ha podido cargar el generador de PDF. Usa «Copiar mi trabajo».');
+  const data = pdf(build(u, what));
+  if (dlP) {
+    if (dl === undefined) { toast('Preparando la descarga…'); dl = await Promise.race([dlP, new Promise(r => setTimeout(() => r(null), 8000))]); }
+    if (!dl) return toast('Aquí no se permiten descargas. Usa «Copiar mi trabajo» y pégalo en un documento.');
+    try { await dl.save({ filename: f, data }); toast('PDF listo.'); } catch (e) { toast('No se ha guardado. Puedes intentarlo otra vez o copiar tu trabajo.'); }
+  } else { const a = document.createElement('a'); a.href = URL.createObjectURL(data); a.download = f; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 9000); toast('PDF listo.'); }
+}
+
+/* ---------- acciones ---------- */
+const uncheck = k => { delete st(cur.u.id).ok[k]; };
+const show = v => { view = v; const r = $('.rd'); if (!r) return; r.dataset.v = v; $$('.seg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.k === v)); };
+const goTo = e => { if (e) e.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); };
+const drawKey = k => { const id = k.split(':')[1]; if (id[0] === 'q') { redraw(+id.slice(1)); art(); } else if (id === 'w') { const t = $('#wt').value; st(cur.u.id).w.t = t; pane(); } else { const x = gItems(cur.u).find(x => x[0] === id); $('#g_' + id).innerHTML = gHTML(cur.u, id, x[1], gn(id)); sum(); } };
+function setPick(i) { pick = i; art(); if (i != null) { show('t'); scrollTo(0, $('.rd').getBoundingClientRect().top + scrollY - 60); } }
+function choose(sn) {
+  const i = pick, s = st(cur.u.id); s.r[i] = { ...s.r[i], e: sn.dataset.s.split(',').map(Number) }; uncheck('q' + i); save(); pick = null; art(); redraw(i); show('q'); goTo($('#q' + i)); toast('Frase guardada como justificación.');
+}
+const ACT = {
+  curso: k => { D.curso = k; save(); home(); },
+  view: k => { const y = scrollY; ACT.y ??= {}; ACT.y[view] = y; show(k); scrollTo(0, ACT.y[k] ?? $('#pane').offsetTop - 52); },
+  tool: k => { tool = +k; const g = getSelection(); if (touch && lastRange && !g.isCollapsed) markSel(); art(); },
+  undo: () => { if (undo.length) { st(cur.u.id).hl = undo.pop(); save(); readingKeep(); } },
+  clear: () => { const s = st(cur.u.id); if (!Object.keys(s.hl).length) return; undo.push(s.hl); s.hl = {}; save(); readingKeep(); toast('Subrayado quitado. Puedes deshacerlo.'); },
+  mc: (k, v) => { const s = st(cur.u.id); s.r[k] = +v; uncheck('q' + k); save(); redraw(+k); },
+  tf: (k, v) => { const s = st(cur.u.id); s.r[k] = { ...s.r[k], v: !!+v }; uncheck('q' + k); save(); redraw(+k); },
+  pick: k => setPick(+k), nopick: () => { const i = pick; setPick(null); show('q'); goTo($('#q' + i)); },
+  chk: k => { const id = k.split(':')[1], s = st(cur.u.id), q = id[0] === 'q'; if (q ? !doneQ(cur.u, +id.slice(1)) : !String(s.g[id] || '').trim()) return toast(q && cur.u.reading.q[id.slice(1)].k === 'tf' ? 'Elige true o false y la frase que lo justifica.' : 'Contesta primero.'); s.ok[id] = 1; save(); drawKey(k); },
+  card: k => { open[k] = !open[k]; drawKey(k); },
+  see: k => { show('t'); goTo($(`[data-s="${cur.u.reading.q[k].e[0].join()}"]`)); },
+  all: () => { const s = st(cur.u.id), r = cur.tab === 'reading'; let n = 0; if (r) cur.u.reading.q.forEach((_, i) => doneQ(cur.u, i) ? s.ok['q' + i] = 1 : n++); else gItems(cur.u).forEach(([k]) => String(s.g[k] || '').trim() ? s.ok[k] = 1 : n++); save(); if (r) cur.u.reading.q.forEach((_, i) => redraw(i)); else pane(); if (n) toast(`He corregido lo contestado. Quedan ${n} sin responder.`); },
+  self: (k, v) => { st(cur.u.id).self[k] = +v; save(); drawKey(cur.u.id + ':' + k); },
+  set: k => { st(cur.u.id).set = +k; save(); pane(); },
+  wc: k => { st(cur.u.id).w.c = k; save(); $$('[data-a=wc]').forEach(b => b.setAttribute('aria-pressed', b.dataset.k === k)); },
+  tema: k => { cur.t = +k; pane(); },
+  pdf: k => download(k),
+  copy: async k => { try { await navigator.clipboard.writeText(plainDoc(build(cur.u, k))); toast('Copiado. Pégalo en un documento o en un mensaje.'); } catch (e) { toast('El navegador no ha permitido copiar.'); } }
+};
+const readingKeep = () => { art(); cur.u.reading.q.forEach((_, i) => redraw(i)); };
+app.addEventListener('click', e => {
+  const b = e.target.closest('[data-a]'); if (b) { ACT[b.dataset.a](b.dataset.k, b.dataset.v); const f = b.id || b.isConnected ? null : $(`[data-a="${b.dataset.a}"][data-k="${b.dataset.k}"]${b.dataset.v != null ? `[data-v="${b.dataset.v}"]` : ''}`); f?.focus({ preventScroll: true }); return; }
+  if (cur?.tab !== 'reading') return;
+  const sn = e.target.closest('.sn'); if (pick != null) { if (sn) choose(sn); return; }
+  const w = e.target.closest('[data-w]'); if (w && getSelection().isCollapsed && Math.hypot(e.clientX - down?.[0], e.clientY - down?.[1]) < 5) { const c = +(w.className.slice(1) || 0); if (tool || c) paintWords([w], c === tool ? 0 : tool); }
+});
+app.addEventListener('keydown', e => { if (pick != null && e.target.matches('.sn') && [' ', 'Enter'].includes(e.key)) { e.preventDefault(); choose(e.target); } if (pick != null && e.key === 'Escape') ACT.nopick(); });
+app.addEventListener('input', e => {
+  const t = e.target, k = t.dataset.k, i = t.dataset.i; if (!i) return;
+  if (i === 'nombre') { D.nombre = t.value; return save(); }
+  const s = st(cur.u.id);
+  if (i === 'notas') s.notas = t.value; if (i === 'w') { s.w.t = t.value; wcount(); } if (i === 'wk') (s.w.k ??= {})[k] = t.checked;
+  if (i === 'r' || i === 'g') { const id = i === 'r' ? 'q' + k : k; s[i][k] = t.value; delete s.self[id]; if (s.ok[id]) { uncheck(id); t.parentElement.querySelector('.res')?.remove(); } sum(); }
+  save();
+});
+app.addEventListener('keydown', e => { if (e.key === 'Enter' && ['r', 'g'].includes(e.target.dataset?.i)) { const i = e.target.dataset.i, k = e.target.dataset.k; ACT.chk(`${cur.u.id}:${i === 'r' ? 'q' + k : k}`); $(i === 'r' ? '#a' + k : '#g-' + k)?.focus(); } });
+
+/* ---------- rutas ---------- */
+function route() {
+  const h = location.hash.slice(1), m = h.match(/^([a-z]\d+)(?:-(\w+))?$/), t = h.match(/^tema-(\d+)$/), prev = cur; pick = null; undo = []; lastRange = null; $('#pill').hidden = true; ACT.y = {};
+  if (m && U(m[1])) { const u = U(m[1]), tab = TABS(u).some(x => x[0] === m[2]) ? m[2] : u.reading ? 'reading' : TABS(u)[u.all ? TABS(u).length - 1 : 0][0]; cur = { u, tab, hash: h }; view = 't'; unit(u, tab); if (prev?.u === u) { const y = $('.uh').offsetTop + $('.tabs').offsetTop - 60; scrollTo(0, prev.y != null && prev.hash === h ? prev.y : Math.min(scrollY, Math.max(0, y))); } else scrollTo(0, 0); document.title = `${label(u)} · Aula PAU Inglés`; }
+  else if (t && TEMAS[t[1]]) { cur = { back: prev?.u && prev.tab === 'use' ? prev.hash : prev?.back }; temaPage(+t[1]); scrollTo(0, 0); }
+  else { cur = null; home(); document.title = 'Aula PAU Inglés'; const s = h && document.getElementById(h); s && s !== app ? s.scrollIntoView() : scrollTo(0, 0); }
+}
+function start(d) {
+  try { D = { ...D, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch (e) {}
+  if (d?.D) D = d.D; D.u ??= {};
+  window.claude?.hot?.snapshot(() => ({ D })); addEventListener('hashchange', route); route(); window.__ok = true;
+}
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data);
+window.__aula = { forms, match, pdf, build, UNIDADES, st, U };
+}
