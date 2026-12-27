@@ -6,8 +6,8 @@ const app = $('#app'), KEY = 'aulapau1';
 let D = { nombre: '', u: {} };            // trabajo del alumno
 let open = {}, tool = 1, pick = null, undo = [], view = 't', lastRange = null, touch = false, down = null, cur = null;
 
-/* ---------- guardar ---------- */
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(D)); } catch (e) {} };
+/* ---------- guardar: solo mientras la pestaña está abierta (aguanta una recarga); al abrir de nuevo, en blanco ---------- */
+const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(D)); } catch (e) {} };
 const st = id => { const x = D.u[id] ??= {}; x.r ??= {}; x.hl ??= {}; x.ok ??= {}; x.g ??= {}; x.self ??= {}; x.w ??= {}; return x; };
 const toast = m => { const t = $('#toast'); t.textContent = m; clearTimeout(toast.t); toast.t = setTimeout(() => t.textContent = '', 3500); };
 
@@ -82,7 +82,7 @@ const HERO = `<svg viewBox="0 0 520 400" role="img" aria-label="Hoja de examen c
 function home() {
   const last = U(D.last) || UNIDADES[0], seen = !!D.last, C = D.curso || '2';
   const li = us => us.map(u => { const x = prog(u), p = Math.round(x * 100); return `<a class="u" href="#${u.id}"><b>${u.n}</b><strong>${esc(u.title)}</strong><small>${u.reading ? esc(cap(u.reading.title)) : u.goal}</small>${x == null ? '' : `<span class="pb" role="img" aria-label="${p} % hecho"><i style="width:${p}%"></i></span>`}</a>`; }).join('');
-  app.innerHTML = `<section class="hero band"><div class="in"><div class="tx"><h1>Inglés para Selectividad, 1º y 2º de Bachillerato</h1><p>Subraya el texto, contesta, corrige y abre la teoría cuando te atasques. Al terminar, descarga tu trabajo.</p><a class="btn" href="#${last.id}">${seen ? 'Seguir con' : 'Empezar por'} ${last.g === '1' ? 'la unidad ' + last.n + ' de 1º' : 'pr'.includes(last.g) ? '«' + esc(last.title) + '»' : 'la unidad ' + last.n}</a></div>${HERO}</div></section>
+  app.innerHTML = `<section class="hero band"><div class="in"><div class="tx"><h1>Inglés para Selectividad, 1º y 2º de Bachillerato</h1><p>Subraya el texto, contesta, corrige y abre la teoría cuando te atasques. Descarga tu trabajo antes de cerrar: la próxima vez, el aula empieza en blanco.</p><a class="btn" href="#${last.id}">${seen ? 'Seguir con' : 'Empezar por'} ${last.g === '1' ? 'la unidad ' + last.n + ' de 1º' : 'pr'.includes(last.g) ? '«' + esc(last.title) + '»' : 'la unidad ' + last.n}</a></div>${HERO}</div></section>
   <div class="wrap"><h2 id="unidades">Elige tu cuaderno</h2><div class="chips">${[['2', '2º Bachillerato'], ['1', '1º Bachillerato'], ['r', 'Repaso'], ['p', 'Plus']].map(([k, n]) => `<button data-a="curso" data-k="${k}" aria-pressed="${C === k}"${C === k ? ' class="go"' : ''}>${n}</button>`).join('')}</div>${C === 'r' ? '<p>Todas las estructuras del curso con el mismo formato: qué cambia, qué te dan y qué escribes. Después, frases por tema y mezcladas.</p>' : ''}<div class="list">${li(UNIDADES.filter(u => u.g === C))}</div><h2 id="diapositivas">Diapositivas de gramática</h2><div class="chips">${TEMAS.map((t, i) => `<a class="btn" href="#tema-${i}">${i ? i + '. ' : ''}${esc(t.title)}</a>`).join('')}</div></div>`;
 }
 const cap = s => s[0] + s.slice(1).toLowerCase().replace(/\b(iberian|mediterranean)\b/, m => m[0].toUpperCase() + m.slice(1)).replace(/([?:] )(\w)/g, (m, a, b) => a + b.toUpperCase());
@@ -135,10 +135,10 @@ function qHTML(u, i) {
 }
 function sumHTML(u) {
   const s = st(u.id), n = u.reading.q.length, c = u.reading.q.filter((_, i) => s.ok['q' + i]).length, l = leftR(u), p = u.reading.q.reduce((t, _, i) => t + (s.ok['q' + i] ? gradeQ(u, i).p : 0), 0);
-  return `${c === n ? `<div class="big">${num(p)} de 4 puntos</div>` : ''}<p>${l ? `Te ${l === 1 ? 'falta 1 respuesta' : `faltan ${l} respuestas`} para terminar. En true / false cuenta también la frase.` : c < n ? 'Has contestado todo. Corrige o descárgalo tal como está.' : 'Corregido. Repasa los fallos y descarga tu trabajo.'}</p>${dlHTML(l, 'reading', c < n ? '<button data-a="all">Corregir todo</button>' : '')}`;
+  return `${c === n ? `<div class="big">${num(p)} de 4 puntos</div>` : ''}<p>${l ? `Te ${l === 1 ? 'falta 1 respuesta' : `faltan ${l} respuestas`} para terminar. En true / false cuenta también la frase.` : c < n ? 'Has contestado todo. Corrige o descárgalo tal como está.' : 'Corregido. Repasa los fallos y descarga tu trabajo.'}</p>${dlHTML(0, 'reading', c < n ? '<button data-a="all">Corregir todo</button>' : '')}`;
 }
 const num = x => String(Math.round(x * 100) / 100).replace('.', ',');
-const dlHTML = (l, w, extra) => `<label for="nom">Tu nombre</label><input type="text" id="nom" data-i="nombre" value="${esc(D.nombre)}" autocomplete="name" placeholder="Aparecerá en el PDF"><div class="act">${extra}<button class="dl" data-a="pdf" data-k="${w}" ${l ? 'disabled' : ''}>Descargar PDF</button><button data-a="copy" data-k="${w}" ${l ? 'disabled' : ''}>Copiar mi trabajo</button></div>`;
+const dlHTML = (off, w, extra) => `<label for="nom">Tu nombre</label><input type="text" id="nom" data-i="nombre" value="${esc(D.nombre)}" autocomplete="name" placeholder="Aparecerá en el PDF"><div class="act">${extra}<button class="dl" data-a="pdf" data-k="${w}" ${off ? 'disabled' : ''}>Descargar PDF</button><button data-a="copy" data-k="${w}" ${off ? 'disabled' : ''}>Copiar mi trabajo</button></div><p style="margin:10px 0 0">Descárgalo antes de cerrar la pestaña: tus respuestas no se guardan.${w === 'writing' ? '' : ' Si está a medias, lo que falte saldrá como «sin contestar».'}</p>`;
 function readingPane(u, P) {
   const s = st(u.id);
   P.innerHTML = `<div class="rd" data-v="${view}"><div class="seg"><button data-a="view" data-k="t" aria-pressed="${view === 't'}">Texto</button><button data-a="view" data-k="q" aria-pressed="${view === 'q'}">Preguntas</button></div>
@@ -199,7 +199,7 @@ const gn = k => k[0] === 'f' ? +k.slice(1) + 1 : 'B' + (+k.split('-')[1] + 1);
 function useSum(u) {
   const s = st(u.id), it = gItems(u), l = leftG(u), c = it.every(([k]) => s.ok[k]), R = it.filter(x => x[0][0] !== 'f'), pend = R.some(([k, x]) => !match(s.g[k], x.a) && s.self[k] == null);
   const p = R.reduce((t, [k, x]) => t + (match(s.g[k], x.a) ? .5 : s.self[k] || 0), 0);
-  return `${c && !pend ? `<div class="big">Rephrasing: ${num(p)} de ${num(R.length * .5)} puntos</div>` : ''}<p>${l ? `Te ${l === 1 ? 'falta 1 frase' : `faltan ${l} frases`} para terminar.` : !c ? 'Has contestado todo. Corrige o descárgalo tal como está.' : pend ? 'Puntúa las frases que no coinciden para ver tu nota.' : 'Corregido. Ya puedes descargar tu trabajo.'}</p>${dlHTML(l, 'use', c ? '' : '<button data-a="all">Corregir todo</button>')}`;
+  return `${c && !pend ? `<div class="big">Rephrasing: ${num(p)} de ${num(R.length * .5)} puntos</div>` : ''}<p>${l ? `Te ${l === 1 ? 'falta 1 frase' : `faltan ${l} frases`} para terminar.` : !c ? 'Has contestado todo. Corrige o descárgalo tal como está.' : pend ? 'Puntúa las frases que no coinciden para ver tu nota.' : 'Corregido. Ya puedes descargar tu trabajo.'}</p>${dlHTML(0, 'use', c ? '' : '<button data-a="all">Corregir todo</button>')}`;
 }
 
 /* ---------- writing ---------- */
@@ -214,8 +214,8 @@ function writingPane(u, P) {
 const cardW = (k, id, t, h) => `<article class="q"><div class="act" style="margin:0"><button data-a="card" data-k="${k}:${id}" aria-expanded="${isOpen(`${k}:${id}`)}">${t}</button></div>${isOpen(`${k}:${id}`) ? `<div class="tc">${h}</div>` : ''}</article>`;
 function wcount() {
   const n = words($('#wt').value), p = pen(n); $('#cnt').textContent = `${n} palabras. ${!n ? 'Objetivo: 140-180.' : p ? `Con esta extensión pierdes ${num(p)} puntos.` : 'Extensión correcta.'}`;
-  const l = n < 80, d = $('#wsum [data-a=pdf]');
-  if (!d || d.disabled !== l) $('#wsum').innerHTML = `<p>${l ? 'Podrás descargarla cuando tengas al menos 80 palabras.' : 'Descárgala para entregarla.'}</p>${dlHTML(l, 'writing', '')}`;
+  const l = !n ? 0 : n < 80 ? 1 : 2, d = $('#wsum p');
+  if (!d || +d.dataset.l !== l) $('#wsum').innerHTML = `<p data-l="${l}">${['Escribe algo para poder descargarla.', 'Puedes descargar el borrador. Con menos de 80 palabras pierdes 2 puntos.', 'Descárgala para entregarla.'][l]}</p>${dlHTML(!l, 'writing', '')}`;
 }
 
 /* ---------- descargar ---------- */
@@ -224,24 +224,26 @@ function build(u, what) {
   const s = st(u.id), B = [], add = (t, o = {}) => B.push({ t, ...o }), hl = (id, t) => t.split(' ').map((w, i) => [w, s.hl[id + '.' + i] || 0]);
   add(heading(u), { b: 1, s: 17, c: '#493D5F' });
   add(`${D.nombre || 'Sin nombre'} · ${new Date().toLocaleDateString('es-ES')} · ${{ reading: 'Reading', use: 'Use of English', writing: 'Writing' }[what]}`, { s: 10, c: '#6A627C', g: 8 });
+  const NO = () => add('Sin contestar', { i: 14, c: '#6A627C' }), falta = (l, n) => l && add(`Trabajo sin terminar: ${n - l} de ${n} contestadas`, { b: 1, c: '#8A3B62', g: 6 });
   const R = (ok, m) => add(m, { b: 1, i: 14, c: ok ? '#2F6343' : '#8A3B62' });
   if (what === 'reading') {
     const n = u.reading.q.length, all = u.reading.q.every((_, i) => s.ok['q' + i]);
-    if (all) add(`Nota: ${num(u.reading.q.reduce((t, _, i) => t + gradeQ(u, i).p, 0))} de 4 puntos`, { b: 1, s: 13, g: 6 });
+    falta(leftR(u), n); if (all) add(`Nota: ${num(u.reading.q.reduce((t, _, i) => t + gradeQ(u, i).p, 0))} de 4 puntos`, { b: 1, s: 13, g: 6 });
     add(hl('h', u.reading.title), { b: 1, s: 13, g: 4 });
     u.reading.text.forEach((p, i) => add(p.flatMap((x, j) => hl(`t${i}-${j}`, x)), { g: 6 }));
     u.reading.q.forEach((q, i) => {
       const a = s.r[i], pre = q.k === 'a7' ? (q.t === 'synonym' ? 'Synonym of' : 'Opposite of') : q.k === 'a8' ? 'Word that means' : '';
       add([[QN[i] + '.', 0], ...(pre ? pre.split(' ').map(w => [w, 0]) : []), ...hl(`q${i}s`, q.q), ...(q.c ? [[`(${q.c})`, 0]] : [])], { b: 1, g: 2, k: 1 });
-      if (q.k === 'mc') add(`${'abcd'[a]}) ${q.o[a]}`, { i: 14 }); else if (q.k === 'tf') { add(a.v ? 'True' : 'False', { i: 14 }); add(`“${sent(u, a.e)}”`, { i: 14 }); } else add(String(a), { i: 14 });
+      if (q.k === 'tf' ? a?.v == null && !a?.e : a == null || !String(a).trim()) NO(); else if (q.k === 'mc') add(`${'abcd'[a]}) ${q.o[a]}`, { i: 14 }); else if (q.k === 'tf') { add(a.v == null ? 'True / false: sin contestar' : a.v ? 'True' : 'False', { i: 14 }); add(a.e ? `“${sent(u, a.e)}”` : 'Justificación: sin contestar', { i: 14 }); } else add(String(a), { i: 14 });
       if (s.ok['q' + i]) { const g = gradeQ(u, i); R(g.ok, g.ok ? `Correcto (${num(g.p)})` : `Solución: ${q.k === 'mc' ? 'abcd'[q.a] + ') ' + q.o[q.a] : q.k === 'tf' ? `${q.a ? 'True' : 'False'}. “${sent(u, q.e[0])}”` : q.a}`); }
       B[B.length - 1].g = 7;
     });
     if (s.notas?.trim()) { add('Mis notas', { b: 1, s: 13, g: 3 }); s.notas.split('\n').forEach(l => add(l || ' ')); }
   }
+  if (what === 'use') falta(leftG(u), gItems(u).length);
   if (what === 'use') gItems(u).forEach(([k, x], i, L) => {
     if (k === 'f0') add('Fill in the gaps', { b: 1, s: 13, g: 4 }); if (k[0] === 's' && (!i || L[i - 1][0][0] === 'f')) add('Rephrasing' + (u.sets.length > 1 ? ' · ' + u.sets[s.set || 0].name : ''), { b: 1, s: 13, g: 4 });
-    add(`${gn(k)}. ${x.s} ${x.p || ''}`, { b: 1, g: 2, k: 1 }); add(s.g[k], { i: 14 });
+    add(`${gn(k)}. ${x.s} ${x.p || ''}`, { b: 1, g: 2, k: 1 }); if (String(s.g[k] || '').trim()) add(s.g[k], { i: 14 }); else NO();
     if (s.ok[k]) { const m = match(s.g[k], x.a); R(m || s.self[k] === .5, m ? 'Correcto' : `Solución: ${x.a}${s.self[k] != null ? ` (autoevaluación: ${num(s.self[k])})` : ''}`); }
     B[B.length - 1].g = 7;
   });
@@ -339,7 +341,8 @@ function route() {
   else { cur = null; home(); document.title = 'Aula PAU Inglés'; const s = h && document.getElementById(h); s && s !== app ? s.scrollIntoView() : scrollTo(0, 0); }
 }
 function start(d) {
-  try { D = { ...D, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch (e) {}
+  try { localStorage.removeItem(KEY); } catch (e) {}
+  try { D = { ...D, ...JSON.parse(sessionStorage.getItem(KEY) || '{}') }; } catch (e) {}
   if (d?.D) D = d.D; D.u ??= {};
   window.claude?.hot?.snapshot(() => ({ D })); addEventListener('hashchange', route); route(); window.__ok = true;
 }
